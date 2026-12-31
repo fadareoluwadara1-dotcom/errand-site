@@ -26,7 +26,7 @@ td button{min-height:40px}dialog{border:0;border-radius:16px;width:min(92vw,400p
 @media(prefers-reduced-motion:reduce){button{transition:none}}
 </style></head><body>
 <header><div class="wrap"><nav><p class="brand">LAUTECH Status Deals</p><button class="alt" id="authBtn">Log in</button></nav>
-<div class="hero" id="hero"><h1>Cheaper shawarma and data around LAUTECH</h1><p>Students share the flyer and earn. Buyers get a PIN and pay the deal price at the counter.</p>
+<div class="hero" id="hero"><h1>Cheaper shawarma and data around LAUTECH</h1><p>Students share the flyer and earn. Buyers get a PIN and pay the deal price online.</p>
   <p style="color: #ffb400; font-weight: bold; overflow-wrap: anywhere;">
     Send a mail to <a href="mailto:h7475172@gmail.com" style="color: inherit; text-decoration: underline;">h7475172@gmail.com</a> to be made a Vendor
   </p></div></div></header>
@@ -49,10 +49,12 @@ const stat=(l,v)=>`<div class="card"><div class="big">${v}</div>${l}</div>`;
 function modal(html){dlg.innerHTML=html+'<button class="alt" style="width:100%;margin-top:10px" onclick="dlg.close()">Close</button>';if(!dlg.open)dlg.showModal()}
 function form(sel,fn){const f=$(sel);f.onsubmit=async e=>{e.preventDefault();const b=f.querySelector('button');b.disabled=true;try{await fn(Object.fromEntries(new FormData(f)),f)}finally{b.disabled=false}}}
 
+async function pay(body){const{data,error}=await db.functions.invoke('lsd-pay',{body});const m=error?.message||data?.error;if(m){toast(m);throw Error(m)}return data}
+if(params.get('reference'))pay({reference:params.get('reference')}).then(r=>modal(`<h2>${esc(r.name)}: ${naira(r.price)} paid</h2><div class="pin">${esc(r.pin)}</div><p>Screenshot this and show it at the counter.</p>`));
 async function loadDeals(){deals=await q(db.from('merchants').select('*').order('name'))}
 const opts=()=>deals.filter(d=>d.active).map(d=>`<option value="${d.id}">${esc(d.name)} (${naira(d.promo_price_ngn)})</option>`).join('');
 const studio=()=>`<section class="card ticket"><h2>1. Grab your status code and flyer</h2><select id="product" aria-label="Product to promote">${opts()||'<option value="">No products yet</option>'}</select><canvas id="flyer" width="1080" height="1350" style="display:block;width:100%;max-width:340px;margin:12px auto;border-radius:12px"></canvas><button id="gen">${me?'Save status flyer':'Log in or sign up to get your code'}</button></section>`;
-const checkin=()=>`<form id="buy" class="card ticket"><h2>2. Buyer check-in</h2><input name="ref" aria-label="Status code" placeholder="Status code on the flyer" value="${esc(params.get('ref')||(me?'':localStorage.ref)||'')}"><select name="deal" aria-label="Product" required>${opts()}</select><input name="phone" inputmode="numeric" placeholder="Phone, e.g. 08012345678" required><button>Lock deal and get PIN</button></form>`;
+const checkin=()=>`<form id="buy" class="card ticket"><h2>2. Buyer check-in</h2><input name="ref" aria-label="Status code" placeholder="Status code on the flyer" value="${esc(params.get('ref')||(me?'':localStorage.ref)||'')}"><select name="deal" aria-label="Product" required>${opts()}</select><input name="phone" inputmode="numeric" placeholder="Phone, e.g. 08012345678" required><input name="email" type="email" placeholder="Email for your receipt" required><button>Pay and get PIN</button></form>`;
 const counter=()=>`<section class="card ticket"><h2>3. Vendor counter verify</h2><input id="cpin" inputmode="numeric" maxlength="4" placeholder="Buyer’s 4-digit PIN"><button id="redeem">Mark redeemed</button></section>`;
 function draw(){const c=$('#flyer');if(!c)return;const x=c.getContext('2d'),d=deals.find(i=>i.id===$('#product').value);
  const text=(t,y,size,color)=>{x.font=`800 ${size}px 'Bricolage Grotesque',sans-serif`;x.fillStyle=color;x.fillText(t,540,y,960)};
@@ -62,8 +64,7 @@ function draw(){const c=$('#flyer');if(!c)return;const x=c.getContext('2d'),d=de
  text('Use code: '+(me?me.ref_code:'YOUR CODE'),960,70,'#fff');text('Get your PIN at '+location.host,1100,42,'#fff');text('Show it at the counter to claim',1180,42,'#cfcde8')}
 function wire(){const p=$('#product');if(p){p.onchange=draw;draw();document.fonts.ready.then(draw);
   $('#gen').onclick=()=>{if(!me)return auth(true);if(!p.value)return toast('No products yet');const a=document.createElement('a');a.download='lautech-'+me.ref_code+'.png';a.href=$('#flyer').toDataURL('image/png');a.click()}}
- if($('#buy'))form('#buy',async v=>{const r=await q(db.rpc('lsd_claim_deal',{deal:v.deal,phone:v.phone.trim(),ref:v.ref.trim()}));
-  modal(`<h2>${esc(r.name)}: ${naira(r.price)}</h2><div class="pin">${esc(r.pin)}</div><p>Screenshot this and show it at the counter.</p>`)});
+ if($('#buy'))form('#buy',async v=>{const r=await pay({...v,phone:v.phone.trim(),ref:v.ref.trim(),back:location.origin+location.pathname});location.href=r.url});
  const b=$('#redeem');if(b)b.onclick=async()=>{if(!me){toast('Log in with your vendor account');return auth()}await q(db.rpc('lsd_redeem_pin',{pin:$('#cpin').value.trim()}));$('#cpin').value='';toast('PIN redeemed')}}
 function auth(signup){modal(`<h2>${signup?'Become an affiliate':'Log in'}</h2><form id="af">${signup?'<input name="full_name" placeholder="Full name" required><input name="phone" placeholder="Phone" required>':''}<input name="email" type="email" placeholder="Email" required><input name="password" type="password" placeholder="Password" minlength="8" required><button>${signup?'Create account':'Log in'}</button></form><p><a href="#" id="swap">${signup?'I already have an account':'New affiliate? Sign up'}</a></p>`);
  $('#swap').onclick=e=>{e.preventDefault();auth(!signup)};
@@ -72,21 +73,26 @@ function auth(signup){modal(`<h2>${signup?'Become an affiliate':'Log in'}</h2><f
   dlg.close();if(!d.session)toast('Check your email to confirm your account')})}
 
 const views={
- async affiliate(){const rows=await q(db.from('redemptions').select('*,merchants(name)').eq('lsd_affiliate_id',me.id).order('created_at',{ascending:false}));
+ async affiliate(){const rows=await q(db.from('redemptions').select('*,merchants(name)').eq('lsd_affiliate_id',me.id).neq('status','unpaid').order('created_at',{ascending:false}));
   const link=location.origin+location.pathname+'?ref='+me.ref_code, sum=f=>naira(rows.filter(f).reduce((a,r)=>a+(r.cut_ngn||0),0));
   app.innerHTML=`<h2>Affiliate dashboard</h2><div class="card"><b>Your referral link</b><input readonly value="${esc(link)}"><button id="share">Share to WhatsApp</button></div><div class="grid">${stat('Claims',rows.length)}${stat('Awaiting payout',sum(r=>r.status==='redeemed'&&!r.paid_at))}${stat('Paid',sum(r=>r.paid_at))}</div>${table(['Deal','Status','You earn'],rows.map(r=>[esc(r.merchants?.name),r.paid_at?'Paid':esc(r.status),naira(r.cut_ngn)]))}
   <form id="bank" class="card"><h3>Payout details</h3><input name="bank" placeholder="Bank or wallet" value="${esc(me.bank)}" required><input name="account" placeholder="Account number" value="${esc(me.account)}" required><button>Save details</button></form>`;
   $('#share').onclick=()=>open('https://wa.me/?text='+encodeURIComponent('Student deals at LAUTECH: '+link));
   form('#bank',async v=>{await q(db.from('lsd_profiles').update(v).eq('id',me.id));Object.assign(me,v);toast('Details saved')})},
  async vendor(){const rows=await q(db.from('redemptions').select('code,redeemed_at').eq('status','redeemed').eq('merchant_id',me.merchant_id||'00000000-0000-0000-0000-000000000000').order('redeemed_at',{ascending:false}).limit(30));
-  app.innerHTML=`<h2>Counter check</h2><form id="vf" class="card"><input name="pin" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="4-digit PIN" required><button>Redeem PIN</button></form><h3>Recent redemptions</h3>${table(['Code','When'],rows.map(r=>[esc(r.code),new Date(r.redeemed_at).toLocaleString()]))}`;
-  form('#vf',async v=>{await q(db.rpc('lsd_redeem_pin',{pin:v.pin}));await render();toast('PIN redeemed. Give the student price.')})},
- async admin(){const[s,due]=await Promise.all([q(db.rpc('lsd_admin_stats')),q(db.from('redemptions').select('*,lsd_profiles(full_name,bank,account)').eq('status','redeemed').is('paid_at',null).not('lsd_affiliate_id','is',null))]);
+  app.innerHTML=`<h2>Counter check</h2><form id="vf" class="card"><input name="pin" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="4-digit PIN" required><button>Redeem PIN</button></form><form id="bank" class="card"><h3>Payout details</h3><input name="bank" placeholder="Bank or wallet" value="${esc(me.bank)}" required><input name="account" placeholder="Account number" value="${esc(me.account)}" required><button>Save details</button></form><h3>Recent redemptions</h3>${table(['Code','When'],rows.map(r=>[esc(r.code),new Date(r.redeemed_at).toLocaleString()]))}`;
+  form('#vf',async v=>{await q(db.rpc('lsd_redeem_pin',{pin:v.pin}));await render();toast('PIN redeemed. Customer has already paid.')});
+  form('#bank',async v=>{await q(db.from('lsd_profiles').update(v).eq('id',me.id));Object.assign(me,v);toast('Details saved')})},
+ async admin(){const[s,sales,shops]=await Promise.all([q(db.rpc('lsd_admin_stats')),q(db.from('redemptions').select('*,lsd_profiles(full_name,bank,account),merchants(name)').eq('status','redeemed')),q(db.from('lsd_profiles').select('merchant_id,bank,account').eq('role','vendor'))]);
+  const owed={},add=(kind,key,name,acct,amt,id)=>{const o=owed[kind+key]||(owed[kind+key]={kind,name,acct,amt:0,ids:[]});o.amt+=amt;o.ids.push(id)};
+  sales.forEach(r=>{if(r.lsd_affiliate_id&&!r.paid_at&&r.cut_ngn>0)add('referral',r.lsd_affiliate_id,r.lsd_profiles?.full_name,r.lsd_profiles,r.cut_ngn,r.id);
+   if(r.vendor_ngn&&!r.vendor_paid_at)add('vendor',r.merchant_id,r.merchants?.name,shops.find(v=>v.merchant_id===r.merchant_id),r.vendor_ngn,r.id)});
+  const due=Object.values(owed);
   const fields=[['name','Deal name'],['area','Area'],['regular_price_ngn','Regular price'],['promo_price_ngn','Promo price'],['student_cut_ngn','Affiliate cut'],['platform_cut_ngn','Platform cut']];
   const opts='<option value="">No shop</option>'+deals.map(d=>`<option value="${d.id}">${esc(d.name)}</option>`).join('');
   app.innerHTML=`<h2>Admin</h2><div class="grid">${stat('Visitors',s.visitors)}${stat('Page views',s.views)}${stat('Affiliates',s.affiliates)}${stat('Redemptions',s.redeemed)}</div>
   <h3>Top affiliates</h3>${table(['Name','Visits','Claims'],s.top.map(a=>[esc(a.name),a.lsd_visits,a.claims]))}<h3>Referrers</h3>${table(['Source','Visits'],s.referrers.map(r=>[esc(r.name),r.n]))}
-  <h3>Payouts due</h3>${table(['Affiliate','Account','Amount',''],due.map(r=>[esc(r.lsd_profiles?.full_name),esc(r.lsd_profiles?.bank+' '+r.lsd_profiles?.account),naira(r.cut_ngn),`<button data-paid="${r.id}">Mark paid</button>`]))}
+  <h3>Payouts due</h3>${table(['Who','Account','Sales','Amount',''],due.map(o=>[esc(o.name)+' ('+o.kind+')',esc((o.acct?.bank||'No bank yet')+' '+(o.acct?.account||'')),o.ids.length,naira(o.amt),`<button data-paid="${o.ids.join()}" data-kind="${o.kind}">Mark paid</button>`]))}
   <div class="grid"><form id="mf" class="card"><h3>Add or edit a deal</h3><select name="id"><option value="">New deal</option>${deals.map(d=>`<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select>${fields.map(([k,l])=>`<input name="${k}" placeholder="${l}" ${k.endsWith('ngn')?'type="number" min="0"':''} required>`).join('')}<select name="active"><option value="true">Live</option><option value="false">Hidden</option></select><button>Save deal</button></form>
   <form id="rf" class="card"><h3>Set a user’s role</h3><input name="user_email" type="email" placeholder="User’s email" required><select name="new_role"><option>vendor</option><option>affiliate</option><option>admin</option></select><select name="shop">${opts}</select><button>Save role</button></form></div>`;
   const mf=$('#mf');mf.id.value='';
@@ -101,7 +107,7 @@ async function render(){$('#hero').hidden=!!me;$('#authBtn').textContent=me?'Log
 
 document.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;
  if(b.id==='authBtn')me?await db.auth.signOut():auth();
- if(b.dataset.paid&&confirm('Have you sent this payment?')){await q(db.rpc('lsd_mark_paid',{rid:b.dataset.paid}));render()}});
+ if(b.dataset.paid&&confirm('Have you sent this payment?')){await q(db.rpc('lsd_mark_paid_bulk',{ids:b.dataset.paid.split(','),kind:b.dataset.kind}));render()}});
 
 async function session(s){me=s?await q(db.from('lsd_profiles').select('*').eq('id',s.user.id).single()):null;await loadDeals();await render()}
 let uid;db.auth.onAuthStateChange((_,s)=>{const id=s?.user.id||null;if(id===uid)return;uid=id;setTimeout(()=>session(s))});
